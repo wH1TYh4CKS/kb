@@ -1,0 +1,151 @@
+//! End-to-end: run the real binary against a throwaway spaces root.
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::io::Write;
+
+fn kb(root: &Path, space: &str, args: &[&str]) -> Output {
+    kb_stdin(root, space, args, "")
+}
+
+fn kb_stdin(root: &Path, space: &str, args: &[&str], stdin: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kb"))
+        .args(["--space", space])
+        .args(args)
+        .env("KB_ROOT", root)
+        .env("KB_WHO", "test")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn setup() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for s in ["a", "b"] {
+        std::fs::create_dir(dir.path().join(s)).unwrap();
+    }
+    dir
+}
+
+const MD: &str = "# Plan A\nintro https://example.com\n\n## Now\nbuild the store\n\n| x | y |\n|---|---|\n| 1 | 2 |\n\n## Next\n```sh\n# comment\n```\n";
+
+fn import(root: &Path, space: &str, rel: &str, text: &str) -> Output {
+    let path = root.join(space).join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    kb(root, space, &["import", path.to_str().unwrap()])
+}
+
+#[test]
+fn import_export_round_trip_and_get() {
+    let d = setup();
+    let o = import(d.path(), "a", "plans/x.md", MD);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(out(&kb(d.path(), "a", &["export", "plans/x"])), MD);
+    assert_eq!(out(&kb(d.path(), "a", &["get", "plans/x#now"])), "## Now\nbuild the store\n\n| x | y |\n|---|---|\n| 1 | 2 |\n\n");
+    let outline = out(&kb(d.path(), "a", &["get", "plans/x"]));
+    assert_eq!(outline.lines().count(), 3, "{outline}");
+}
+
+#[test]
+fn find_hits_section() {
+    let d = setup();
+    import(d.path(), "a", "plans/x.md", MD);
+    let o = out(&kb(d.path(), "a", &["find", "store"]));
+    assert!(o.starts_with("plans/x#now\n    build the store"), "{o}");
+}
+
+#[test]
+fn put_refuses_stale_write() {
+    let d = setup();
+    let first = kb_stdin(d.path(), "a", &["--json", "put", "progress#resume"], "v1");
+    let v: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    let ts = v["updated_at"].as_str().unwrap().to_string();
+    assert!(kb_stdin(d.path(), "a", &["put", "progress#resume", "--if-updated", &ts], "v2").status.success());
+    let stale = kb_stdin(d.path(), "a", &["put", "progress#resume", "--if-updated", &ts], "v3");
+    assert_eq!(stale.status.code(), Some(4));
+    assert_eq!(out(&kb(d.path(), "a", &["resume"])), "## resume\nv2\n");
+}
+
+#[test]
+fn ledger_cannot_be_edited() {
+    let d = setup();
+    assert!(kb(d.path(), "a", &["ledger", "add", "step 1", "done", "--proof", "kb://a/x"]).status.success());
+    let conn = rusqlite::Connection::open(d.path().join("a/kb.db")).unwrap();
+    assert!(conn.execute("UPDATE ledger SET result = 'faked'", []).is_err());
+    assert!(conn.execute("DELETE FROM ledger", []).is_err());
+    assert!(out(&kb(d.path(), "a", &["ledger", "tail"])).contains("step 1 · done"));
+}
+
+#[test]
+fn parallel_writers_do_not_corrupt() {
+    let d = setup();
+    kb(d.path(), "a", &["ledger", "add", "init", "ok"]);
+    let root = d.path().to_path_buf();
+    let threads: Vec<_> = (0..8)
+        .map(|i| {
+            let root = root.clone();
+            std::thread::spawn(move || {
+                for j in 0..10 {
+                    let what = format!("w{i}-{j}");
+                    assert!(kb(&root, "a", &["ledger", "add", &what, "ok"]).status.success());
+                    assert!(kb_stdin(&root, "a", &["put", &format!("notes#t{i}")], &what).status.success());
+                }
+            })
+        })
+        .collect();
+    threads.into_iter().for_each(|t| t.join().unwrap());
+    let conn = rusqlite::Connection::open(root.join("a/kb.db")).unwrap();
+    let n: i64 = conn.query_row("SELECT count(*) FROM ledger", [], |r| r.get(0)).unwrap();
+    let ok: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+    assert_eq!((n, ok.as_str()), (81, "ok"));
+}
+
+#[test]
+fn other_space_private_denied_public_allowed() {
+    let d = setup();
+    import(d.path(), "b", "progress.md", "# secret\nx\n");
+    import(d.path(), "b", "reports/r.md", "# open report\nfindings here\n");
+    assert_eq!(kb(d.path(), "a", &["get", "b:progress"]).status.code(), Some(5));
+    assert!(kb(d.path(), "a", &["get", "b:reports/r#open-report"]).status.success());
+    assert_eq!(kb_stdin(d.path(), "a", &["put", "b:reports/r#x"], "y").status.code(), Some(5));
+    kb(d.path(), "a", &["ledger", "add", "init", "ok"]);
+    let hits = out(&kb(d.path(), "a", &["find", "--all-public", "findings"]));
+    assert!(hits.contains("b:reports/r#open-report"), "{hits}");
+    assert!(out(&kb(d.path(), "a", &["find", "--all-public", "secret"])).is_empty());
+    assert!(kb(d.path(), "a", &["check-proof", "kb://b/reports/r#open-report"]).status.success());
+    assert_eq!(kb(d.path(), "a", &["check-proof", "kb://b/progress"]).status.code(), Some(5));
+}
+
+#[test]
+fn page_is_self_contained() {
+    let d = setup();
+    import(d.path(), "a", "plans/x.md", MD);
+    let o = kb(d.path(), "a", &["page", "plans/x"]);
+    let path = out(&o).trim().to_string();
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("<h2 id=\"now\">"));
+    assert!(html.contains("<div class=\"tbl\"><table>"));
+    assert!(html.contains("href=\"https://example.com\""));
+    for bad in ["<script", "<link", "src=\"http", "@import"] {
+        assert!(!html.contains(bad), "external load: {bad}");
+    }
+}
+
+#[test]
+fn find_ids_feed_get_and_rm_removes() {
+    let d = setup();
+    import(d.path(), "a", "plans/x.md", MD);
+    let id = out(&kb(d.path(), "a", &["find", "store"])).lines().next().unwrap().to_string();
+    assert!(kb(d.path(), "a", &["get", &id]).status.success(), "{id}");
+    assert!(kb(d.path(), "a", &["rm", "plans/x"]).status.success());
+    assert_eq!(kb(d.path(), "a", &["get", "plans/x"]).status.code(), Some(3));
+    assert!(out(&kb(d.path(), "a", &["find", "store"])).is_empty());
+}
