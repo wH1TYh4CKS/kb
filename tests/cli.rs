@@ -140,6 +140,17 @@ fn page_is_self_contained() {
 }
 
 #[test]
+fn page_of_foreign_doc_is_written_to_own_space() {
+    let d = setup();
+    import(d.path(), "b", "reports/r.md", "# open report\nfindings here\n");
+    let o = kb(d.path(), "a", &["page", "b:reports/r"]);
+    assert!(o.status.success(), "{o:?}");
+    let path = std::path::PathBuf::from(out(&o).trim());
+    assert!(path.starts_with(d.path().join("a")), "page written outside own space: {}", path.display());
+    assert!(!d.path().join("b/pages").exists(), "foreign space was written to");
+}
+
+#[test]
 fn find_ids_feed_get_and_rm_removes() {
     let d = setup();
     import(d.path(), "a", "plans/x.md", MD);

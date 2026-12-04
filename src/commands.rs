@@ -216,15 +216,18 @@ pub fn page(ctx: &Ctx, raw: &str, out: Option<&Path>) -> Result<()> {
     let parts = sections::list(&conn, &doc.id)?;
     let footer = format!("kb://{space}/{} · updated {} ", doc.id, doc.updated_at);
     let html = render::page(&doc.title, &parts, &footer);
-    let path = out.map(Path::to_path_buf).unwrap_or_else(|| default_page_path(&ctx.root, &space, &doc.id));
+    let path = out.map(Path::to_path_buf).unwrap_or_else(|| default_page_path(&ctx.root, &ctx.own, &space, &doc.id));
     write_file(&path, &html)?;
     println!("{}", path.display());
     Ok(())
 }
 
-/// <root>/<space>/pages/<doc>.html
-fn default_page_path(root: &Path, space: &str, doc_id: &str) -> PathBuf {
-    root.join(space).join("pages").join(format!("{doc_id}.html"))
+/// <root>/<own>/pages/<doc>.html; a foreign doc goes to <root>/<own>/pages/<space>/<doc>.html
+/// so other spaces stay read-only and an own doc with the same id is not overwritten.
+fn default_page_path(root: &Path, own: &str, space: &str, doc_id: &str) -> PathBuf {
+    let pages = root.join(own).join("pages");
+    let pages = if space == own { pages } else { pages.join(space) };
+    pages.join(format!("{doc_id}.html"))
 }
 
 fn write_file(path: &Path, text: &str) -> Result<()> {
