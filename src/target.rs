@@ -17,7 +17,17 @@ pub fn parse(text: &str) -> Result<Target> {
     if doc.is_empty() || key.as_deref() == Some("") {
         return Err(KbError::Bad(format!("bad target '{text}': want [space:]doc[#section] or kb://space/doc#section")));
     }
+    validate_doc_id(doc)?;
     Ok(Target { space, doc: doc.to_string(), key })
+}
+
+/// A doc id is a relative path inside the space: no `..` segment, no leading `/`, no backslash, no `:`.
+pub fn validate_doc_id(doc: &str) -> Result<()> {
+    let escapes = doc.starts_with('/') || doc.contains(['\\', ':']) || doc.split('/').any(|seg| seg == "..");
+    if escapes {
+        return Err(KbError::Bad(format!("bad doc id '{doc}': must be a relative path with no '..', leading '/', '\\' or ':'")));
+    }
+    Ok(())
 }
 
 fn split_space(text: &str) -> (Option<String>, &str) {
@@ -52,5 +62,28 @@ mod tests {
         assert_eq!((t.space.as_deref(), t.key), (Some("research"), None));
         assert_eq!(parse("plan#a").unwrap().space, None);
         assert!(parse("#a").is_err());
+    }
+
+    #[test]
+    fn parent_segments_are_refused() {
+        assert!(parse("../etc/passwd").is_err());
+        assert!(parse("reports/../../x").is_err());
+        assert!(parse("kb://biz/a/..").is_err());
+        assert!(parse("a..b").is_ok());
+    }
+
+    #[test]
+    fn absolute_and_backslash_ids_are_refused() {
+        assert!(parse("kb://biz//etc/passwd").is_err());
+        assert!(parse("biz:/etc/passwd").is_err());
+        assert!(parse("a\\b").is_err());
+        assert!(validate_doc_id("/abs").is_err());
+    }
+
+    #[test]
+    fn colon_in_doc_id_is_refused() {
+        assert!(parse("kb://biz/a:b").is_err());
+        assert!(validate_doc_id("a:b").is_err());
+        assert!(validate_doc_id("reports/x").is_ok());
     }
 }
