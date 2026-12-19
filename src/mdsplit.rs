@@ -1,7 +1,7 @@
 //! Split markdown into sections at top-level headings, keeping every byte.
 use crate::sections::NewSection;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// Key of the text before the first heading.
@@ -132,6 +132,7 @@ fn line_end(text: &str, from: usize) -> usize {
 #[derive(Default)]
 pub struct KeyMaker {
     seen: HashMap<String, u32>,
+    used: HashSet<String>,
 }
 
 impl KeyMaker {
@@ -142,9 +143,14 @@ impl KeyMaker {
     /// Like `make`, for a key that is already a slug.
     pub fn make_exact(&mut self, key: &str) -> String {
         let base = key.to_string();
-        let n = self.seen.entry(base.clone()).or_insert(0);
-        *n += 1;
-        if *n == 1 { base } else { format!("{base}-{n}") }
+        loop {
+            let n = self.seen.entry(base.clone()).or_insert(0);
+            *n += 1;
+            let candidate = if *n == 1 { base.clone() } else { format!("{base}-{n}") };
+            if self.used.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
     }
 }
 
@@ -199,6 +205,25 @@ mod tests {
         assert_eq!(join(&parts), md);
         let keys: Vec<_> = parts.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, ["x-lessons", "2026-10-03-first-lesson", "second", "2026-10-04-ledger-line"]);
+    }
+
+    fn keys_of(md: &str) -> Vec<String> {
+        split(md, 2).into_iter().map(|p| p.key).collect()
+    }
+
+    #[test]
+    fn duplicate_slug_then_literal_suffix_stays_unique() {
+        let keys = keys_of("## a\n1\n## a\n2\n## a 2\n3\n");
+        assert_eq!(keys, ["a", "a-2", "a-2-2"]);
+    }
+
+    #[test]
+    fn literal_suffix_before_duplicates_stays_unique() {
+        let keys = keys_of("## a 2\n1\n## a\n2\n## a\n3\n");
+        let mut sorted = keys.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 3, "keys collided: {keys:?}");
     }
 
     #[test]
