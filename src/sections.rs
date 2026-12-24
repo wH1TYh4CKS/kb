@@ -83,10 +83,16 @@ pub fn put(
     refuse_if_stale(current.as_ref(), if_updated)?;
     let now = store::now(&tx)?;
     ensure_doc(&tx, doc_id, &now, who)?;
+    let explicit_heading = heading.is_some();
     let heading = match (heading, &current) {
         (Some(h), _) => line(h),
         (None, Some(c)) => c.heading.clone(),
         (None, None) => format!("## {key}\n"),
+    };
+    // `kb get` prints the heading first; a body that starts with the stored heading is that output.
+    let body = match &current {
+        Some(c) if !explicit_heading && !c.heading.is_empty() => body.strip_prefix(c.heading.as_str()).unwrap_or(body),
+        _ => body,
     };
     let body = line(body);
     write_section(&tx, doc_id, key, &heading, &body, &now, who)?;

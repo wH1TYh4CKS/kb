@@ -18,7 +18,11 @@ fn kb_stdin(root: &Path, space: &str, args: &[&str], stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    // A refused command exits before it reads stdin, so a closed pipe is fine here.
+    match child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => panic!("{e}"),
+        _ => {}
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -159,4 +163,15 @@ fn find_ids_feed_get_and_rm_removes() {
     assert!(kb(d.path(), "a", &["rm", "plans/x"]).status.success());
     assert_eq!(kb(d.path(), "a", &["get", "plans/x"]).status.code(), Some(3));
     assert!(out(&kb(d.path(), "a", &["find", "store"])).is_empty());
+}
+
+#[test]
+fn get_then_put_keeps_the_heading_single() {
+    let d = setup();
+    import(d.path(), "a", "plans/x.md", MD);
+    for _ in 0..2 {
+        let section = out(&kb(d.path(), "a", &["get", "plans/x#now"]));
+        assert!(kb_stdin(d.path(), "a", &["put", "plans/x#now"], &section).status.success());
+    }
+    assert_eq!(out(&kb(d.path(), "a", &["export", "plans/x"])), MD);
 }
