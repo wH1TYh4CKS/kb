@@ -117,8 +117,13 @@ fn main() {
     // `kb get x | head` must end quietly, not panic on a closed pipe.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let cli = Cli::parse();
+    let json = cli.json;
     if let Err(e) = run(cli) {
-        eprintln!("kb: {e}");
+        if json {
+            eprintln!("{}", serde_json::json!({"error": e.to_string(), "code": e.exit_code()}));
+        } else {
+            eprintln!("kb: {e}");
+        }
         std::process::exit(e.exit_code());
     }
 }
@@ -147,13 +152,13 @@ fn dispatch(ctx: &Ctx, cmd: Cmd, json: bool) -> error::Result<()> {
         }
         Cmd::Ledger { cmd: LedgerCmd::Tail { n } } => commands::ledger_tail(ctx, n, json),
         Cmd::Find { words, all_public } => commands::find(ctx, &words, all_public, json),
-        Cmd::Page { doc, out } => commands::page(ctx, &doc, out.as_deref()),
+        Cmd::Page { doc, out } => commands::page(ctx, &doc, out.as_deref(), json),
         Cmd::Import { file, doc, public, private, level, entries } => {
             let public = if public { Some(true) } else if private { Some(false) } else { None };
             commands::import(ctx, ImportArgs { file: &file, doc: doc.as_deref(), public, level, entries }, json)
         }
-        Cmd::Export { doc, out } => commands::export(ctx, &doc, out.as_deref()),
-        Cmd::Rm { doc } => commands::rm(ctx, &doc),
-        Cmd::CheckProof { target } => commands::check_proof(ctx, &target),
+        Cmd::Export { doc, out } => commands::export(ctx, &doc, out.as_deref(), json),
+        Cmd::Rm { doc } => commands::rm(ctx, &doc, json),
+        Cmd::CheckProof { target } => commands::check_proof(ctx, &target, json),
     }
 }

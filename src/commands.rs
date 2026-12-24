@@ -189,12 +189,15 @@ fn hit_id(own: &str, h: &search::Hit) -> String {
     format!("{}:{}#{}", h.space, h.doc, h.key)
 }
 
-pub fn rm(ctx: &Ctx, raw: &str) -> Result<()> {
+pub fn rm(ctx: &Ctx, raw: &str, json: bool) -> Result<()> {
     let t = target::parse(raw)?;
     access::refuse_foreign_write(&ctx.own, t.space.as_deref())?;
     let mut conn = ctx.own_store()?;
     if !sections::remove_doc(&mut conn, &t.doc)? {
         return Err(KbError::NotFound(format!("doc {}", t.doc)));
+    }
+    if json {
+        return print_json(json!({"removed": format!("kb://{}/{}", ctx.own, t.doc)}));
     }
     println!("removed kb://{}/{}", ctx.own, t.doc);
     Ok(())
@@ -208,7 +211,7 @@ fn search_hits(ctx: &Ctx, query: &str, terms: &[String], all_public: bool) -> Re
     search::in_store(&ctx.own_store()?, &ctx.own, query, terms, false, FIND_LIMIT)
 }
 
-pub fn page(ctx: &Ctx, raw: &str, out: Option<&Path>) -> Result<()> {
+pub fn page(ctx: &Ctx, raw: &str, out: Option<&Path>, json: bool) -> Result<()> {
     let t = target::parse(raw)?;
     let space = t.space.clone().unwrap_or_else(|| ctx.own.clone());
     let conn = ctx.read_store(&space)?;
@@ -218,6 +221,9 @@ pub fn page(ctx: &Ctx, raw: &str, out: Option<&Path>) -> Result<()> {
     let html = render::page(&doc.title, &parts, &footer);
     let path = out.map(Path::to_path_buf).unwrap_or_else(|| default_page_path(&ctx.root, &ctx.own, &space, &doc.id));
     write_file(&path, &html)?;
+    if json {
+        return print_json(json!({"id": format!("kb://{space}/{}", doc.id), "path": path.display().to_string()}));
+    }
     println!("{}", path.display());
     Ok(())
 }
@@ -279,15 +285,21 @@ fn import_meta(ctx: &Ctx, args: &ImportArgs, text: &str) -> Result<Doc> {
     })
 }
 
-pub fn export(ctx: &Ctx, raw: &str, out: Option<&Path>) -> Result<()> {
+pub fn export(ctx: &Ctx, raw: &str, out: Option<&Path>, json: bool) -> Result<()> {
     let t = target::parse(raw)?;
     let space = t.space.clone().unwrap_or_else(|| ctx.own.clone());
     let conn = ctx.read_store(&space)?;
     let doc = ctx.readable_doc(&conn, &space, &t.doc)?;
     let text = sections::to_markdown(&sections::list(&conn, &doc.id)?);
-    match out {
-        Some(p) => write_file(p, &text),
-        None => {
+    let id = format!("kb://{space}/{}", doc.id);
+    match (out, json) {
+        (Some(p), false) => write_file(p, &text),
+        (Some(p), true) => {
+            write_file(p, &text)?;
+            print_json(json!({"id": id, "path": p.display().to_string()}))
+        }
+        (None, true) => print_json(json!({"id": id, "markdown": text})),
+        (None, false) => {
             print!("{text}");
             Ok(())
         }
@@ -295,9 +307,9 @@ pub fn export(ctx: &Ctx, raw: &str, out: Option<&Path>) -> Result<()> {
 }
 
 /// A proof is a readable kb section/doc, or an existing file path.
-pub fn check_proof(ctx: &Ctx, raw: &str) -> Result<()> {
+pub fn check_proof(ctx: &Ctx, raw: &str, json: bool) -> Result<()> {
     if !raw.starts_with("kb://") {
-        return check_path_proof(raw);
+        return check_path_proof(raw, json);
     }
     let t = target::parse(raw)?;
     let space = t.space.clone().unwrap_or_else(|| ctx.own.clone());
@@ -306,14 +318,20 @@ pub fn check_proof(ctx: &Ctx, raw: &str) -> Result<()> {
     if let Some(key) = &t.key {
         sections::get(&conn, &t.doc, key)?.ok_or_else(|| KbError::NotFound(t.uri(&space)))?;
     }
+    if json {
+        return print_json(json!({"ok": true, "target": t.uri(&space)}));
+    }
     println!("ok {}", t.uri(&space));
     Ok(())
 }
 
-fn check_path_proof(raw: &str) -> Result<()> {
+fn check_path_proof(raw: &str, json: bool) -> Result<()> {
     let path = expand_home(raw);
     if !path.exists() {
         return Err(KbError::NotFound(format!("proof path {raw}")));
+    }
+    if json {
+        return print_json(json!({"ok": true, "target": path.display().to_string()}));
     }
     println!("ok {}", path.display());
     Ok(())

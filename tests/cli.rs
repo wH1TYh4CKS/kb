@@ -190,3 +190,31 @@ fn page_neutralises_scripts_and_remote_loads() {
         assert!(html.contains(good), "missing: {good}\n{html}");
     }
 }
+
+#[test]
+fn json_flag_gives_json_on_every_command_and_error() {
+    let d = setup();
+    import(d.path(), "a", "plans/x.md", MD);
+    let md_path = d.path().join("a/plans/x.md");
+    let ok: &[&[&str]] = &[
+        &["ls"], &["get", "plans/x"], &["get", "plans/x#now"], &["find", "store"],
+        &["page", "plans/x"], &["export", "plans/x"], &["check-proof", "kb://a/plans/x#now"],
+        &["ledger", "add", "w", "r"], &["ledger", "tail"], &["import", "--doc", "plans/y", md_path.to_str().unwrap()],
+        &["rm", "plans/y"],
+    ];
+    for args in ok {
+        let mut full = vec!["--json"];
+        full.extend(*args);
+        let o = kb(d.path(), "a", &full);
+        assert!(o.status.success(), "{args:?}: {o:?}");
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap_or_else(|e| panic!("{args:?}: not JSON: {e}: {}", out(&o)));
+    }
+    kb_stdin(d.path(), "a", &["put", "progress#resume"], "v");
+    let o = kb(d.path(), "a", &["--json", "resume"]);
+    serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap();
+    let bad = kb(d.path(), "a", &["--json", "get", "nope"]);
+    assert_eq!(bad.status.code(), Some(3));
+    let e: serde_json::Value = serde_json::from_slice(&bad.stderr).unwrap();
+    assert_eq!(e["code"], 3, "{e}");
+    assert!(e["error"].as_str().unwrap().starts_with("not found"));
+}

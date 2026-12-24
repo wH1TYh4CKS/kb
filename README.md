@@ -68,12 +68,12 @@ Rust, SQLite (WAL, FTS5 full-text search, triggers for an append-only ledger). T
 
 
 ```sh
-kb ls                                  # docs in this space (space = cwd under ~/spaces, or --space)
+kb ls                                  # docs in this space (space = cwd under $KB_ROOT, default ~/spaces, or --space)
 kb get plans/x                         # section list of a doc
 kb get plans/x#now                     # one section; prints updated_at on stderr
 kb get research:reports/y#summary      # another space: public docs only
 echo "text" | kb put progress#resume --if-updated <ts>   # exit 4 if someone wrote in between
-kb resume                              # progress#resume (falls back to first progress section)
+kb resume                              # progress#resume; without it, the whole progress doc
 kb ledger add "what" "result" --proof kb://dev/plans/x#now
 kb ledger tail 5
 kb find words here [--all-public]   # ids print in the form `kb get` takes; no all-words hit -> any-word
@@ -84,4 +84,16 @@ kb export progress [-o file.md]        # byte-identical to the imported file
 kb check-proof kb://space/doc#section  # or a file path
 ```
 
-Rules built in: ledger is append-only (SQLite triggers); writes only to your own space; other spaces' docs readable only when public (reports/, results/, newsletter/issues/, jobs/*/check/, LAYOUT). Exit codes: 2 usage, 3 not found, 4 stale, 5 denied. `--json` on every command. Writer name: `$KB_WHO`, else `$USER`. Tests: `cargo test --release`.
+Rules built in:
+
+1. The ledger is append-only (SQLite triggers).
+2. Spaces prevent accidents between cooperating agents. They are not a security boundary: `--space` (and `kb resume <space>`) chooses which space acts, so anyone who can run `kb` can act as any space. For real separation use file permissions or separate system users.
+3. Acting as one space, you write only there, and read another space's docs only when they are public. Import marks `reports/`, `results/`, `newsletter/issues/`, `jobs/*/check/` and `layout` as public; a doc first created by `put` is private.
+4. `put` replaces the section body. A first line equal to the stored heading is dropped, so `kb get x#s | kb put x#s` changes nothing. `--if-updated <ts>` refuses the write (exit 4) when the section changed since you read it; without the flag the last writer wins.
+5. `import` replaces the whole document, including sections added later with `put`.
+6. `page` shows raw HTML in a document as text, keeps only http, https, mailto, anchor and relative link targets, shows images as links, and sets a Content-Security-Policy.
+7. Exit codes: 1 store or file error, 2 usage, 3 not found, 4 stale, 5 denied.
+8. `--json` prints JSON on every command; an error prints `{"error": ..., "code": ...}` on stderr. Usage errors from the argument parser are plain text.
+9. Writer name: `$KB_WHO`, else `$USER`.
+
+Tests: `cargo test --release`.
