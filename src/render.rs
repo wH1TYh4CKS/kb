@@ -22,6 +22,7 @@ pub fn page(title: &str, parts: &[Section], footer: &str) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\
          <title>{}</title><style>{CSS}</style></head><body><main>{}<footer>{}</footer></main></body></html>\n",
         escape(title),
         body_html(parts),
@@ -34,7 +35,7 @@ pub fn body_html(parts: &[Section]) -> String {
     let (md, anchors) = joined_with_anchors(parts);
     let events = Parser::new_ext(&md, mdsplit::options()).into_offset_iter();
     let events = anchor_headings(events, &anchors);
-    let events = wrap_tables(autolink(events));
+    let events = wrap_tables(autolink(defang(events)));
     let mut out = String::new();
     html::push_html(&mut out, events.into_iter());
     out
@@ -67,6 +68,34 @@ fn anchor_headings<'a>(
             other => other,
         })
         .collect()
+}
+
+/// Raw HTML in the document is shown as text, images become links, and only
+/// http, https, mailto, #anchor and relative link targets are kept.
+fn defang(events: Vec<Event<'_>>) -> Vec<Event<'_>> {
+    events
+        .into_iter()
+        .map(|ev| match ev {
+            Event::Html(t) | Event::InlineHtml(t) => Event::Text(t),
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) => {
+                Event::Start(Tag::Link { link_type, dest_url: safe_url(dest_url), title, id })
+            }
+            Event::End(TagEnd::Image) => Event::End(TagEnd::Link),
+            Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
+                Event::Start(Tag::Link { link_type, dest_url: safe_url(dest_url), title, id })
+            }
+            other => other,
+        })
+        .collect()
+}
+
+fn safe_url(url: CowStr<'_>) -> CowStr<'_> {
+    let t = url.trim_start().to_ascii_lowercase();
+    let scheme = t.split(['/', '?', '#']).next().unwrap_or("").split_once(':').map(|(s, _)| s);
+    match scheme {
+        None | Some("http" | "https" | "mailto") => url,
+        Some(_) => CowStr::from("#"),
+    }
 }
 
 /// Bare http(s) URLs in plain text become links (not inside links or code blocks).

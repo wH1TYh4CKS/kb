@@ -175,3 +175,18 @@ fn get_then_put_keeps_the_heading_single() {
     }
     assert_eq!(out(&kb(d.path(), "a", &["export", "plans/x"])), MD);
 }
+
+#[test]
+fn page_neutralises_scripts_and_remote_loads() {
+    let d = setup();
+    let hostile = "# T\n## S\n<script>alert(1)</script>\n\n<img src=x onerror=alert(2)>\n\n![i](https://example.com/p.png)\n\n[c](javascript:alert(3))\n\n[ok](https://example.com/ok) [rel](other.md) [mail](mailto:a@b.c)\n\n|x|y|\n|-|-|\n|1|2|\n";
+    import(d.path(), "a", "plans/h.md", hostile);
+    let path = out(&kb(d.path(), "a", &["page", "plans/h"])).trim().to_string();
+    let html = std::fs::read_to_string(&path).unwrap();
+    for bad in ["<script", "<img", "javascript:", "src=\"", "<iframe"] {
+        assert!(!html.contains(bad), "live content: {bad}\n{html}");
+    }
+    for good in ["href=\"https://example.com/ok\"", "href=\"other.md\"", "href=\"mailto:a@b.c\"", "<div class=\"tbl\"><table>", "Content-Security-Policy"] {
+        assert!(html.contains(good), "missing: {good}\n{html}");
+    }
+}
