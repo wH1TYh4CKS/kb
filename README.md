@@ -1,20 +1,64 @@
 # kb — knowledge store for AI agents
 
-AI agents waste most of their budget reading whole files to find one paragraph. `kb` stores documents as sections in SQLite, so an agent searches, gets the one section it needs, and writes back to one section without clobbering anyone else. People get a clean HTML page of any document.
+`kb` is a small command-line tool that keeps documents as sections in SQLite. An agent searches, reads one section, and writes one section back, instead of reading whole files. A section write can be refused when someone else changed it in between (`--if-updated`). People get a clean HTML page of any document. One Rust program, no model, no account, no service.
+
+## Quick start
+
+Needs Rust 1.89 or newer (set as `rust-version` in `Cargo.toml`, taken from a dependency; built here with 1.99).
+
+```sh
+cargo install --path .           # installs `kb`
+sh examples/demo.sh              # two invented documents, in a temporary folder
+```
+
+A space is one folder under `$KB_ROOT` (default `~/spaces`). The demo sets `KB_ROOT` to a temporary folder and deletes it at the end. Output (times replaced by `<time>`):
+
+```text
+$ kb --space alpha import launch-plan.md
+kb://alpha/plans/launch 4 sections (plan, private)
+$ kb --space alpha get plans/launch
+plans/launch#launch-plan	35B	<time>	# Launch plan
+plans/launch#goals	72B	<time>	## Goals
+plans/launch#schedule	110B	<time>	## Schedule
+plans/launch#risks	68B	<time>	## Risks
+$ kb --space alpha find payment
+plans/launch#risks
+    The payment provider may need an extra week to approve the account.
+$ kb --space alpha get plans/launch#risks
+## Risks
+The payment provider may need an extra week to approve the account.
+$ echo "Approval expected on Friday." | kb --space alpha put plans/launch#risks --if-updated $TS
+kb://alpha/plans/launch#risks updated_at=<time>
+$ the same put again with the old $TS (someone wrote in between)
+kb: stale: section changed since you read it (now updated_at=<time>); re-read with `kb get`, merge, retry with --if-updated <time>
+exit code 4
+$ kb --space beta import release-notes.md --doc reports/notes   # reports/ is public
+kb://beta/reports/notes 3 sections (report, public)
+$ kb --space alpha find --all-public offline
+beta:reports/notes#summary
+    Version 1.0 adds offline mode and a faster start-up.
+beta:reports/notes#known-issues
+    Offline mode does not sync attachments larger than 10 MB.
+$ kb --space alpha page plans/launch   # one HTML page for people
+<root>/alpha/pages/plans/launch.html
+$ kb --space beta get alpha:plans/launch   # alpha is private to alpha
+kb: denied: alpha:plans/launch is private to space alpha
+exit code 5
+```
 
 ## Results
 
-Tested against the usual approach (agent greps and reads raw Markdown) on 205 real documents, 40 questions including 10 held-out questions written after the last code change. Local Qwen 27B agent, temperature 0. Full write-up: [results/agent-trial-2026-10-29.md](results/agent-trial-2026-10-29.md).
+Tested against the usual approach (agent greps and reads raw Markdown) on 205 private documents (not published), 40 questions: 30 from the first round plus 10 held-out questions sampled after the last code change. A local Qwen model, temperature 0, one run per question. Full write-up: [results/agent-trial-2026-10-29.md](results/agent-trial-2026-10-29.md). The raw logs are not in this repo, so the figures cannot be recomputed from here.
 
-| | Correct | Median tokens per question |
-|---|---|---|
-| Raw Markdown tools | 36/40 | 2,655 |
-| kb tools | 36/40 | 1,836 (−31%) |
+| | Correct (all 40) | Original 30 | Held-out 10 | Total tokens | Median tokens per question |
+|---|---|---|---|---|---|
+| Raw Markdown tools | 36 | 29 | 7 (8 with a lenient key) | 159,226 | 2,655 |
+| kb tools | 36 | 27 | 9 | 145,807 (−8%) | 1,836 (−31%) |
 
-- Same accuracy and speed; held-out questions 9/10 vs 7/10.
-- Per lookup, kb shows 5–7× less text and contains the answer more often (37/40 vs 32/40).
-- The first version lost (24/30 vs 27/30). The fix was making search print the matching lines, not just document names. Measured again after the fix, with new questions.
-- Limits: one model, one run per question.
+- Same accuracy and speed overall. kb used 8% fewer tokens in total and 31% fewer for the typical question. One kb run looped for 39k tokens.
+- Per lookup, without a model, kb shows 5–7× less text and contains the answer more often (37/40 vs 32/40).
+- The first version lost (24/30 vs 27/30). The fix was making search print the matching lines, not just document names. The second round reuses those 30 questions and adds 10 new ones.
+- Limits: one model, one run per question, no variance measured.
 
 ## Built with
 

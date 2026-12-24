@@ -20,3 +20,5 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
       - run: cargo test --release
+      - run: cargo install --path . --locked
+      - run: sh examples/demo.sh
