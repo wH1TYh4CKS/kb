@@ -218,3 +218,24 @@ fn json_flag_gives_json_on_every_command_and_error() {
     assert_eq!(e["code"], 3, "{e}");
     assert!(e["error"].as_str().unwrap().starts_with("not found"));
 }
+
+#[test]
+fn import_flags_and_proof_and_search_index_follow_the_data() {
+    let d = setup();
+    // --private beats the public path rule; a reports/ file is public by default
+    let path = d.path().join("a/reports/r.md");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "# R\n## S\nalpha beta\n").unwrap();
+    assert!(kb(d.path(), "a", &["import", path.to_str().unwrap()]).status.success());
+    assert!(kb(d.path(), "b", &["get", "a:reports/r"]).status.success());
+    assert!(kb(d.path(), "a", &["import", "--private", path.to_str().unwrap()]).status.success());
+    assert_eq!(kb(d.path(), "b", &["get", "a:reports/r"]).status.code(), Some(5));
+    // a proof path that does not exist is refused, an existing one is accepted
+    assert_eq!(kb(d.path(), "a", &["check-proof", "/nonexistent/proof.txt"]).status.code(), Some(3));
+    assert!(kb(d.path(), "a", &["check-proof", path.to_str().unwrap()]).status.success());
+    // after a put removes a word, find no longer returns the section
+    kb_stdin(d.path(), "a", &["put", "notes#n"], "uniqueword here\n");
+    assert!(out(&kb(d.path(), "a", &["find", "uniqueword"])).contains("notes#n"));
+    kb_stdin(d.path(), "a", &["put", "notes#n"], "something else\n");
+    assert!(out(&kb(d.path(), "a", &["find", "uniqueword"])).is_empty());
+}
