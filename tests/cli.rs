@@ -239,3 +239,34 @@ fn import_flags_and_proof_and_search_index_follow_the_data() {
     kb_stdin(d.path(), "a", &["put", "notes#n"], "something else\n");
     assert!(out(&kb(d.path(), "a", &["find", "uniqueword"])).is_empty());
 }
+
+/// Import a doc with `first` as the visibility flag, import it again without one,
+/// then report whether another space can read it.
+fn readable_after_reimport(rel: &str, first: &str) -> bool {
+    let d = setup();
+    import(d.path(), "a", rel, MD);
+    let path = d.path().join("a").join(rel);
+    assert!(kb(d.path(), "a", &["import", path.to_str().unwrap(), first]).status.success());
+    assert!(import(d.path(), "a", rel, MD).status.success());
+    let id = format!("a:{}", rel.trim_end_matches(".md"));
+    kb(d.path(), "b", &["get", &id]).status.success()
+}
+
+#[test]
+fn reimport_without_a_flag_keeps_a_public_doc_public() {
+    assert!(readable_after_reimport("plans/x.md", "--public"));
+}
+
+#[test]
+fn reimport_without_a_flag_keeps_a_private_doc_private() {
+    assert!(!readable_after_reimport("results/x.md", "--private"));
+}
+
+#[test]
+fn reimport_with_a_flag_changes_visibility() {
+    let d = setup();
+    import(d.path(), "a", "results/x.md", MD);
+    let path = d.path().join("a/results/x.md");
+    assert!(kb(d.path(), "a", &["import", path.to_str().unwrap(), "--private"]).status.success());
+    assert_eq!(kb(d.path(), "b", &["get", "a:results/x"]).status.code(), Some(5));
+}

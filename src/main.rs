@@ -73,7 +73,7 @@ enum Cmd {
         /// Doc id (default: path relative to the space, no .md)
         #[arg(long)]
         doc: Option<String>,
-        /// Force visibility (default: public for reports/ results/ etc.)
+        /// Force visibility (default: keep the stored one; new docs are public under reports/ results/ etc.)
         #[arg(long, conflicts_with = "private")]
         public: bool,
         #[arg(long)]

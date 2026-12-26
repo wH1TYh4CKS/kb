@@ -275,7 +275,14 @@ fn import_meta(ctx: &Ctx, args: &ImportArgs, text: &str) -> Result<Doc> {
     let space_dir = std::fs::canonicalize(ctx.root.join(&ctx.own)).unwrap_or_else(|_| ctx.root.join(&ctx.own));
     let id = args.doc.map(str::to_string).unwrap_or_else(|| access::doc_id_for(&space_dir, &file));
     target::validate_doc_id(&id)?;
-    let public = args.public.unwrap_or_else(|| access::public_by_path(&id));
+    // Without a flag a re-import keeps the stored visibility; the path only decides for a new doc.
+    let public = match args.public {
+        Some(public) => public,
+        None => match sections::doc(&ctx.own_store()?, &id)? {
+            Some(doc) => doc.visibility == "public",
+            None => access::public_by_path(&id),
+        },
+    };
     Ok(Doc {
         title: mdsplit::title(text).unwrap_or_else(|| id.clone()),
         kind: access::kind_for(&id).to_string(),
